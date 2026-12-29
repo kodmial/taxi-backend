@@ -66,12 +66,26 @@ curl -X PATCH http://127.0.0.1:8000/api/v1/drivers/<driver_id>/status \
   -d '{"status": "online"}'
 ```
 
+## Тесты
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-dev.txt
+pytest
+```
+
 ## Структура
 
 ```
 .
 ├── requirements.txt
+├── requirements-dev.txt
+├── pytest.ini
 ├── .gitignore
+├── tests
+│   ├── conftest.py
+│   └── test_api.py
 └── app
     ├── __init__.py
     └── main.py
