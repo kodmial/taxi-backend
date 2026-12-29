@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+  pull-requests: read
+  statuses: write
+
+jobs:
+  call:
+    uses: kodmial/continuum/.github/workflows/continuum-validation.yml@main
+    secrets: inherit
+    with:
+      continuum_ref: main
+      runner: ubuntu-latest
+      auto_detect: 'false'
+      prepare_command: 'python3 -m pip install -r requirements-dev.txt'
+      build_command: 'python3 -m compileall -q app tests'
+      test_command: 'python3 -m pytest -q'
