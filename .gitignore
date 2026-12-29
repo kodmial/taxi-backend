@@ -38,3 +38,6 @@ htmlcov/
 .vscode/
 .DS_Store
 *.swp
+
+# Local application data
+data/

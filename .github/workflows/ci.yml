@@ -23,3 +23,8 @@ jobs:
       prepare_command: 'python3 -m pip install -r requirements-dev.txt'
       build_command: 'python3 -m compileall -q app tests'
       test_command: 'python3 -m pytest -q'
+      # Fork and Dependabot pull requests receive a read-only GITHUB_TOKEN, so
+      # they cannot publish a commit status or dispatch repair. Validation
+      # still runs; those PRs are gated by the job check instead.
+      publish_status: ${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.fork || github.actor == 'dependabot[bot]') && 'false' || 'true' }}
+      dispatch_repair: ${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.fork || github.actor == 'dependabot[bot]') && 'false' || 'true' }}
