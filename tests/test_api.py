@@ -188,7 +188,7 @@ def test_get_driver_invalid_uuid() -> None:
 
 def test_list_drivers_filter() -> None:
     first = create_driver(name="Иван")
-    second = create_driver(name="Пётр")
+    second = create_driver(name="Пётр", phone="+79990000001")
 
     all_drivers = client.get("/api/v1/drivers")
     assert all_drivers.status_code == 200
