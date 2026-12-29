@@ -1,18 +1,22 @@
-"""REST API для клиентского и водительского приложений такси.
+"""REST API for the taxi client and driver applications.
 
-Скелет на FastAPI с in-memory хранилищем заказов и водителей.
+FastAPI application backed by SQLite through SQLAlchemy 2.0.
 """
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from enum import Enum
-from threading import Lock
-from typing import Dict, List, Optional
+from typing import AsyncIterator, List, Optional
 from uuid import UUID, uuid4
 
 from fastapi import FastAPI, HTTPException, Query, status as http_status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import select
+
+from app import db
 
 
 class RideStatus(str, Enum):
@@ -59,19 +63,63 @@ class DriverStatusUpdate(BaseModel):
     status: DriverStatus
 
 
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    """Create the database schema on startup."""
+    db.init_db()
+    try:
+        yield
+    finally:
+        db.dispose_engine()
+
+
 app = FastAPI(
     title="Taxi Backend",
-    description="REST API для клиентского и водительского приложений такси.",
+    description="REST API for the taxi client and driver applications.",
     version="0.1.0",
+    lifespan=lifespan,
 )
 
-_rides: Dict[UUID, Ride] = {}
-_drivers: Dict[UUID, Driver] = {}
-_lock = Lock()
+
+def _as_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value
+
+
+def _ride_to_schema(ride: db.Ride) -> Ride:
+    return Ride(
+        id=ride.id,
+        client_id=ride.client_id,
+        pickup_address=ride.pickup_address,
+        destination_address=ride.destination_address,
+        comment=ride.comment,
+        status=RideStatus(ride.status),
+        driver_id=ride.driver_id,
+        created_at=_as_utc(ride.created_at),
+    )
+
+
+def _driver_to_schema(driver: db.Driver) -> Driver:
+    return Driver(
+        id=driver.id,
+        name=driver.name,
+        phone=driver.phone,
+        car=driver.car,
+        status=DriverStatus(driver.status),
+        created_at=_as_utc(driver.created_at),
+    )
 
 
 @app.get("/health", tags=["system"])
-def health() -> dict[str, str]:
+def health() -> object:
+    try:
+        db.check_database()
+    except Exception:
+        return JSONResponse(
+            status_code=http_status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={"status": "error"},
+        )
     return {"status": "ok"}
 
 
@@ -82,14 +130,16 @@ def health() -> dict[str, str]:
     tags=["rides"],
 )
 def create_ride(payload: RideCreate) -> Ride:
-    ride = Ride(
+    ride = db.Ride(
         id=uuid4(),
         created_at=datetime.now(timezone.utc),
+        status=RideStatus.requested.value,
         **payload.model_dump(),
     )
-    with _lock:
-        _rides[ride.id] = ride
-    return ride
+    with db.session_scope() as session:
+        session.add(ride)
+        session.flush()
+        return _ride_to_schema(ride)
 
 
 @app.get("/api/v1/rides", response_model=List[Ride], tags=["rides"])
@@ -97,24 +147,25 @@ def list_rides(
     status: Optional[RideStatus] = Query(default=None),
     limit: int = Query(default=50, ge=1, le=100),
 ) -> List[Ride]:
-    with _lock:
-        rides = list(_rides.values())
+    statement = select(db.Ride)
     if status is not None:
-        rides = [ride for ride in rides if ride.status == status]
-    rides.sort(key=lambda ride: ride.created_at, reverse=True)
-    return rides[:limit]
+        statement = statement.where(db.Ride.status == status.value)
+    statement = statement.order_by(db.Ride.created_at.desc()).limit(limit)
+    with db.session_scope() as session:
+        rides = session.scalars(statement).all()
+        return [_ride_to_schema(ride) for ride in rides]
 
 
 @app.get("/api/v1/rides/{ride_id}", response_model=Ride, tags=["rides"])
 def get_ride(ride_id: UUID) -> Ride:
-    with _lock:
-        ride = _rides.get(ride_id)
-    if ride is None:
-        raise HTTPException(
-            status_code=http_status.HTTP_404_NOT_FOUND,
-            detail="Ride not found",
-        )
-    return ride
+    with db.session_scope() as session:
+        ride = session.get(db.Ride, ride_id)
+        if ride is None:
+            raise HTTPException(
+                status_code=http_status.HTTP_404_NOT_FOUND,
+                detail="Ride not found",
+            )
+        return _ride_to_schema(ride)
 
 
 @app.post(
@@ -124,37 +175,40 @@ def get_ride(ride_id: UUID) -> Ride:
     tags=["drivers"],
 )
 def create_driver(payload: DriverCreate) -> Driver:
-    driver = Driver(
+    driver = db.Driver(
         id=uuid4(),
         created_at=datetime.now(timezone.utc),
+        status=DriverStatus.offline.value,
         **payload.model_dump(),
     )
-    with _lock:
-        _drivers[driver.id] = driver
-    return driver
+    with db.session_scope() as session:
+        session.add(driver)
+        session.flush()
+        return _driver_to_schema(driver)
 
 
 @app.get("/api/v1/drivers", response_model=List[Driver], tags=["drivers"])
 def list_drivers(
     status: Optional[DriverStatus] = Query(default=None),
 ) -> List[Driver]:
-    with _lock:
-        drivers = list(_drivers.values())
+    statement = select(db.Driver).order_by(db.Driver.created_at.desc())
     if status is not None:
-        drivers = [driver for driver in drivers if driver.status == status]
-    return drivers
+        statement = statement.where(db.Driver.status == status.value)
+    with db.session_scope() as session:
+        drivers = session.scalars(statement).all()
+        return [_driver_to_schema(driver) for driver in drivers]
 
 
 @app.get("/api/v1/drivers/{driver_id}", response_model=Driver, tags=["drivers"])
 def get_driver(driver_id: UUID) -> Driver:
-    with _lock:
-        driver = _drivers.get(driver_id)
-    if driver is None:
-        raise HTTPException(
-            status_code=http_status.HTTP_404_NOT_FOUND,
-            detail="Driver not found",
-        )
-    return driver
+    with db.session_scope() as session:
+        driver = session.get(db.Driver, driver_id)
+        if driver is None:
+            raise HTTPException(
+                status_code=http_status.HTTP_404_NOT_FOUND,
+                detail="Driver not found",
+            )
+        return _driver_to_schema(driver)
 
 
 @app.patch(
@@ -163,16 +217,16 @@ def get_driver(driver_id: UUID) -> Driver:
     tags=["drivers"],
 )
 def update_driver_status(driver_id: UUID, payload: DriverStatusUpdate) -> Driver:
-    with _lock:
-        driver = _drivers.get(driver_id)
+    with db.session_scope() as session:
+        driver = session.get(db.Driver, driver_id)
         if driver is None:
             raise HTTPException(
                 status_code=http_status.HTTP_404_NOT_FOUND,
                 detail="Driver not found",
             )
-        updated = driver.model_copy(update={"status": payload.status})
-        _drivers[driver_id] = updated
-    return updated
+        driver.status = payload.status.value
+        session.flush()
+        return _driver_to_schema(driver)
 
 
 if __name__ == "__main__":
