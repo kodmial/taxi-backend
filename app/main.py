@@ -8,6 +8,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from enum import Enum
 from threading import Lock
+from typing import Dict, List, Optional
 from uuid import UUID, uuid4
 
 from fastapi import FastAPI, HTTPException, Query, status as http_status
@@ -32,13 +33,13 @@ class RideCreate(BaseModel):
     client_id: str = Field(..., min_length=1, max_length=64)
     pickup_address: str = Field(..., min_length=1, max_length=300)
     destination_address: str = Field(..., min_length=1, max_length=300)
-    comment: str | None = Field(default=None, max_length=500)
+    comment: Optional[str] = Field(default=None, max_length=500)
 
 
 class Ride(RideCreate):
     id: UUID
     status: RideStatus = RideStatus.requested
-    driver_id: str | None = None
+    driver_id: Optional[str] = None
     created_at: datetime
 
 
@@ -64,8 +65,8 @@ app = FastAPI(
     version="0.1.0",
 )
 
-_rides: dict[UUID, Ride] = {}
-_drivers: dict[UUID, Driver] = {}
+_rides: Dict[UUID, Ride] = {}
+_drivers: Dict[UUID, Driver] = {}
 _lock = Lock()
 
 
@@ -91,11 +92,11 @@ def create_ride(payload: RideCreate) -> Ride:
     return ride
 
 
-@app.get("/api/v1/rides", response_model=list[Ride], tags=["rides"])
+@app.get("/api/v1/rides", response_model=List[Ride], tags=["rides"])
 def list_rides(
-    status: RideStatus | None = Query(default=None),
+    status: Optional[RideStatus] = Query(default=None),
     limit: int = Query(default=50, ge=1, le=100),
-) -> list[Ride]:
+) -> List[Ride]:
     with _lock:
         rides = list(_rides.values())
     if status is not None:
@@ -133,10 +134,10 @@ def create_driver(payload: DriverCreate) -> Driver:
     return driver
 
 
-@app.get("/api/v1/drivers", response_model=list[Driver], tags=["drivers"])
+@app.get("/api/v1/drivers", response_model=List[Driver], tags=["drivers"])
 def list_drivers(
-    status: DriverStatus | None = Query(default=None),
-) -> list[Driver]:
+    status: Optional[DriverStatus] = Query(default=None),
+) -> List[Driver]:
     with _lock:
         drivers = list(_drivers.values())
     if status is not None:

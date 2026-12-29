@@ -6,7 +6,7 @@
 
 ## Стек
 
-- Python 3.10+
+- Python 3.9+
 - FastAPI (Pydantic v2)
 - Uvicorn
 
