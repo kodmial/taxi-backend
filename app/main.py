@@ -90,6 +90,12 @@ def get_ride(ride_id: UUID) -> Ride:
 
 
 @app.post(
+    "/api/v1/clients/register",
+    response_model=Client,
+    status_code=http_status.HTTP_201_CREATED,
+    tags=["clients"],
+)
+@app.post(
     "/api/v1/clients",
     response_model=Client,
     status_code=http_status.HTTP_201_CREATED,
@@ -116,6 +122,12 @@ def get_client(client_id: UUID) -> Client:
     return client
 
 
+@app.post(
+    "/api/v1/drivers/register",
+    response_model=Driver,
+    status_code=http_status.HTTP_201_CREATED,
+    tags=["drivers"],
+)
 @app.post(
     "/api/v1/drivers",
     response_model=Driver,
