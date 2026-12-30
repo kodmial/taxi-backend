@@ -66,12 +66,13 @@ TAXI_DATABASE_URL=sqlite:///tmp/taxi-test.db ./scripts/run.sh
 
 ### Примеры
 
-Зарегистрировать клиента:
+Зарегистрировать клиента и сохранить возвращённый `id` (UUID):
 
 ```bash
-curl -X POST http://127.0.0.1:8000/api/v1/clients/register \
+CLIENT_ID=$(curl -s -X POST http://127.0.0.1:8000/api/v1/clients/register \
   -H 'Content-Type: application/json' \
-  -d '{"name": "Анна", "phone": "+79991112233"}'
+  -d '{"name": "Анна", "phone": "+79991112233"}' \
+  | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')
 ```
 
 Зарегистрировать водителя и создать заказ:
@@ -83,11 +84,11 @@ curl -X POST http://127.0.0.1:8000/api/v1/drivers/register \
 
 curl -X POST http://127.0.0.1:8000/api/v1/rides \
   -H 'Content-Type: application/json' \
-  -d '{
-    "client_id": "client-1",
-    "pickup_address": "ул. Ленина, 1",
-    "destination_address": "Аэропорт"
-  }'
+  -d "{
+    \"client_id\": \"${CLIENT_ID}\",
+    \"pickup_address\": \"ул. Ленина, 1\",
+    \"destination_address\": \"Аэропорт\"
+  }"
 ```
 
 Полный цикл заказа: `accept` → `arrive` → `start` → `complete` (в теле запроса передаётся `{"driver_id": "<uuid>"}`). Закрытые статусы — `completed` и `cancelled`.
