@@ -64,7 +64,7 @@ def test_create_ride_defaults() -> None:
     assert body["pickup_address"] == "ул. Ленина, 1"
     assert body["destination_address"] == "Аэропорт"
     assert body["comment"] == "У подъезда"
-    assert body["status"] == "requested"
+    assert body["status"] == "pending"
     assert body["driver_id"] is None
     assert body["created_at"]
 
@@ -124,9 +124,9 @@ def test_list_rides_filter_and_limit() -> None:
     assert limited.status_code == 200
     assert len(limited.json()) == 2
 
-    requested = client.get("/api/v1/rides", params={"status": "requested"})
-    assert requested.status_code == 200
-    assert len(requested.json()) == 3
+    pending = client.get("/api/v1/rides", params={"status": "pending"})
+    assert pending.status_code == 200
+    assert len(pending.json()) == 3
 
     completed = client.get("/api/v1/rides", params={"status": "completed"})
     assert completed.status_code == 200

@@ -15,8 +15,9 @@ from app import db
 
 
 class RideStatus(str, Enum):
-    requested = "requested"
+    pending = "pending"
     accepted = "accepted"
+    arrived = "arrived"
     in_progress = "in_progress"
     completed = "completed"
     cancelled = "cancelled"
@@ -37,7 +38,7 @@ class RideCreate(BaseModel):
 
 class Ride(RideCreate):
     id: UUID
-    status: RideStatus = RideStatus.requested
+    status: RideStatus = RideStatus.pending
     driver_id: Optional[str] = None
     created_at: datetime
 
