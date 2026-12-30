@@ -9,7 +9,16 @@ from pathlib import Path
 from typing import Iterator, Optional
 from uuid import UUID
 
-from sqlalchemy import DateTime, Engine, String, Uuid, create_engine, event, text
+from sqlalchemy import (
+    DateTime,
+    Engine,
+    Index,
+    String,
+    Uuid,
+    create_engine,
+    event,
+    text,
+)
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -23,6 +32,16 @@ class Base(DeclarativeBase):
 
 class Ride(Base):
     __tablename__ = "rides"
+    __table_args__ = (
+        Index(
+            "uq_rides_active_driver",
+            "driver_id",
+            unique=True,
+            sqlite_where=text(
+                "status IN ('accepted', 'arrived', 'in_progress')"
+            ),
+        ),
+    )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
     client_id: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -120,6 +139,9 @@ def init_db() -> None:
     _configure_engine(get_database_url())
     _ensure_sqlite_directory()
     Base.metadata.create_all(bind=engine)
+    for table in Base.metadata.sorted_tables:
+        for index in table.indexes:
+            index.create(bind=engine, checkfirst=True)
 
 
 def dispose_engine() -> None:

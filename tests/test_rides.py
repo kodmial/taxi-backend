@@ -147,7 +147,7 @@ def test_list_rides_filters_by_driver_and_status_with_and_semantics() -> None:
     )
     seed_ride(client_id="client-1", driver_id="driver-1", status="completed")
     seed_ride(client_id="client-1", driver_id="driver-2", status="accepted")
-    seed_ride(client_id="client-2", driver_id="driver-1", status="accepted")
+    seed_ride(client_id="client-2", driver_id="driver-3", status="accepted")
 
     response = client.get(
         "/api/v1/rides",
