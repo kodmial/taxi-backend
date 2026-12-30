@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-import sqlite3
+from datetime import datetime, timezone
 from typing import Any, Dict
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import IntegrityError
 
+from app import db
 from app.main import app
 
 client = TestClient(app)
@@ -147,21 +150,17 @@ def test_get_driver_contract_unchanged() -> None:
 
 
 def test_phone_uniqueness_enforced_by_database() -> None:
-    from app import models
-
     created = client.post("/api/v1/clients", json=make_client())
     assert created.status_code == 201
 
-    with models._db_lock:
-        with pytest.raises(sqlite3.IntegrityError):
-            with models._connection:
-                models._connection.execute(
-                    "INSERT INTO clients (id, name, phone, created_at) "
-                    "VALUES (?, ?, ?, ?)",
-                    (
-                        "00000000-0000-0000-0000-000000000001",
-                        "Дубль",
-                        make_client()["phone"],
-                        "2026-01-01T00:00:00+00:00",
-                    ),
+    with pytest.raises(IntegrityError):
+        with db.session_scope() as session:
+            session.add(
+                db.Client(
+                    id=uuid4(),
+                    name="Дубль",
+                    phone=make_client()["phone"],
+                    created_at=datetime.now(timezone.utc),
                 )
+            )
+            session.flush()

@@ -1,18 +1,20 @@
-"""REST API для клиентского и водительского приложений такси.
+"""REST API for the taxi client and driver applications.
 
-Скелет на FastAPI с in-memory хранилищем заказов и SQLite (in-memory)
-хранилищем клиентов и водителей.
+FastAPI application backed by SQLite through SQLAlchemy 2.0.
 """
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from threading import Lock
-from typing import Dict, List, Optional
+from typing import AsyncIterator, List, Optional
 from uuid import UUID, uuid4
 
 from fastapi import FastAPI, HTTPException, Query, status as http_status
+from fastapi.responses import JSONResponse
+from sqlalchemy import select
 
+from app import db
 from app.models import (
     Client,
     ClientCreate,
@@ -26,24 +28,42 @@ from app.models import (
     RideStatus,
     create_client_record,
     create_driver_record,
+    driver_to_schema,
     get_client_record,
     get_driver_record,
     list_driver_records,
+    ride_to_schema,
     update_driver_status_record,
 )
 
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    """Create the database schema on startup."""
+    db.init_db()
+    try:
+        yield
+    finally:
+        db.dispose_engine()
+
+
 app = FastAPI(
     title="Taxi Backend",
-    description="REST API для клиентского и водительского приложений такси.",
+    description="REST API for the taxi client and driver applications.",
     version="0.1.0",
+    lifespan=lifespan,
 )
-
-_rides: Dict[UUID, Ride] = {}
-_lock = Lock()
 
 
 @app.get("/health", tags=["system"])
-def health() -> dict[str, str]:
+def health() -> object:
+    try:
+        db.check_database()
+    except Exception:
+        return JSONResponse(
+            status_code=http_status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={"status": "error"},
+        )
     return {"status": "ok"}
 
 
@@ -54,14 +74,16 @@ def health() -> dict[str, str]:
     tags=["rides"],
 )
 def create_ride(payload: RideCreate) -> Ride:
-    ride = Ride(
+    ride = db.Ride(
         id=uuid4(),
         created_at=datetime.now(timezone.utc),
+        status=RideStatus.requested.value,
         **payload.model_dump(),
     )
-    with _lock:
-        _rides[ride.id] = ride
-    return ride
+    with db.session_scope() as session:
+        session.add(ride)
+        session.flush()
+        return ride_to_schema(ride)
 
 
 @app.get("/api/v1/rides", response_model=List[Ride], tags=["rides"])
@@ -69,24 +91,25 @@ def list_rides(
     status: Optional[RideStatus] = Query(default=None),
     limit: int = Query(default=50, ge=1, le=100),
 ) -> List[Ride]:
-    with _lock:
-        rides = list(_rides.values())
+    statement = select(db.Ride)
     if status is not None:
-        rides = [ride for ride in rides if ride.status == status]
-    rides.sort(key=lambda ride: ride.created_at, reverse=True)
-    return rides[:limit]
+        statement = statement.where(db.Ride.status == status.value)
+    statement = statement.order_by(db.Ride.created_at.desc()).limit(limit)
+    with db.session_scope() as session:
+        rides = session.scalars(statement).all()
+        return [ride_to_schema(ride) for ride in rides]
 
 
 @app.get("/api/v1/rides/{ride_id}", response_model=Ride, tags=["rides"])
 def get_ride(ride_id: UUID) -> Ride:
-    with _lock:
-        ride = _rides.get(ride_id)
-    if ride is None:
-        raise HTTPException(
-            status_code=http_status.HTTP_404_NOT_FOUND,
-            detail="Ride not found",
-        )
-    return ride
+    with db.session_scope() as session:
+        ride = session.get(db.Ride, ride_id)
+        if ride is None:
+            raise HTTPException(
+                status_code=http_status.HTTP_404_NOT_FOUND,
+                detail="Ride not found",
+            )
+        return ride_to_schema(ride)
 
 
 @app.post(

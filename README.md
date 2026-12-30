@@ -2,13 +2,19 @@
 
 Серверная часть (REST API) для клиентского приложения `taxi-android-client` и приложения водителя `taxi-android-driver`.
 
-Скелет на Python FastAPI. Данные хранятся в памяти процесса (словари), поэтому после перезапуска сервера заказы и водители сбрасываются.
+Сервер на Python FastAPI. Данные хранятся в SQLite через SQLAlchemy 2.0; схема создаётся при запуске приложения (lifespan).
 
 ## Стек
 
 - Python 3.9+
 - FastAPI (Pydantic v2)
+- SQLAlchemy 2.0
+- SQLite
 - Uvicorn
+
+## База данных
+
+URL подключения выбирается в порядке `TAXI_DATABASE_URL` → `DATABASE_URL` → `sqlite:///data/taxi.db`. Для SQLite на каждом соединении включаются `WAL`, `foreign_keys=ON` и `busy_timeout=5000`.
 
 ## Запуск
 
@@ -85,10 +91,18 @@ pytest
 ├── .gitignore
 ├── tests
 │   ├── conftest.py
-│   └── test_api.py
+│   ├── test_api.py
+│   ├── test_db.py
+│   └── test_registration.py
 └── app
     ├── __init__.py
-    └── main.py
+    ├── config.py
+    ├── db.py
+    ├── main.py
+    └── models.py
 ```
 
-- `app/main.py` — FastAPI-приложение, Pydantic-модели, in-memory хранилище и эндпоинты.
+- `app/main.py` — FastAPI-приложение и эндпоинты.
+- `app/config.py` — выбор URL базы данных из окружения.
+- `app/db.py` — SQLAlchemy 2.0 модели, подключение, PRAGMA и создание схемы.
+- `app/models.py` — Pydantic-схемы и операции с клиентами и водителями.
