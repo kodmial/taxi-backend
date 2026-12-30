@@ -1,20 +1,17 @@
-"""Pydantic models and SQLite-backed storage for clients and drivers.
-
-Rides remain in the in-memory dictionary owned by ``app.main``. Clients and
-drivers are persisted in an in-memory SQLite database so phone uniqueness is
-enforced by database constraints (including across clients and drivers).
-"""
+"""Pydantic schemas and SQLAlchemy-backed storage helpers."""
 
 from __future__ import annotations
 
-import sqlite3
 from datetime import datetime, timezone
 from enum import Enum
-from threading import RLock
-from typing import Dict, List, Optional
+from typing import List, Optional
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field
+from sqlalchemy import delete, literal_column, select
+from sqlalchemy.exc import IntegrityError
+
+from app import db
 
 
 class RideStatus(str, Enum):
@@ -75,46 +72,44 @@ class DuplicatePhoneError(ValueError):
     """Raised when a phone number is already registered."""
 
 
-_connection = sqlite3.connect(":memory:", check_same_thread=False)
-_connection.row_factory = sqlite3.Row
-_db_lock = RLock()
-
-_connection.executescript(
-    """
-    CREATE TABLE IF NOT EXISTS clients (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        phone TEXT NOT NULL,
-        created_at TEXT NOT NULL
-    );
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_clients_phone ON clients(phone);
-
-    CREATE TABLE IF NOT EXISTS drivers (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        phone TEXT NOT NULL,
-        car TEXT NOT NULL,
-        status TEXT NOT NULL DEFAULT 'offline',
-        created_at TEXT NOT NULL
-    );
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_drivers_phone ON drivers(phone);
-
-    CREATE TABLE IF NOT EXISTS phone_registry (
-        phone TEXT PRIMARY KEY,
-        owner_type TEXT NOT NULL,
-        owner_id TEXT NOT NULL
-    );
-    """
-)
-_connection.commit()
+def as_utc(value: datetime) -> datetime:
+    """Return a timezone-aware UTC datetime for SQLite values."""
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
 
 
-def _row_to_client(row: sqlite3.Row) -> Client:
-    return Client.model_validate(dict(row))
+def ride_to_schema(ride: db.Ride) -> Ride:
+    return Ride(
+        id=ride.id,
+        client_id=ride.client_id,
+        pickup_address=ride.pickup_address,
+        destination_address=ride.destination_address,
+        comment=ride.comment,
+        status=RideStatus(ride.status),
+        driver_id=ride.driver_id,
+        created_at=as_utc(ride.created_at),
+    )
 
 
-def _row_to_driver(row: sqlite3.Row) -> Driver:
-    return Driver.model_validate(dict(row))
+def driver_to_schema(driver: db.Driver) -> Driver:
+    return Driver(
+        id=driver.id,
+        name=driver.name,
+        phone=driver.phone,
+        car=driver.car,
+        status=DriverStatus(driver.status),
+        created_at=as_utc(driver.created_at),
+    )
+
+
+def client_to_schema(client: db.Client) -> Client:
+    return Client(
+        id=client.id,
+        name=client.name,
+        phone=client.phone,
+        created_at=as_utc(client.created_at),
+    )
 
 
 def create_client_record(payload: ClientCreate) -> Client:
@@ -123,36 +118,33 @@ def create_client_record(payload: ClientCreate) -> Client:
         created_at=datetime.now(timezone.utc),
         **payload.model_dump(),
     )
-    with _db_lock:
+    with db.session_scope() as session:
         try:
-            with _connection:
-                _connection.execute(
-                    "INSERT INTO phone_registry (phone, owner_type, owner_id) "
-                    "VALUES (?, ?, ?)",
-                    (client.phone, "client", str(client.id)),
+            session.add(
+                db.PhoneRegistry(
+                    phone=client.phone,
+                    owner_type="client",
+                    owner_id=str(client.id),
                 )
-                _connection.execute(
-                    "INSERT INTO clients (id, name, phone, created_at) "
-                    "VALUES (?, ?, ?, ?)",
-                    (
-                        str(client.id),
-                        client.name,
-                        client.phone,
-                        client.created_at.isoformat(),
-                    ),
+            )
+            session.add(
+                db.Client(
+                    id=client.id,
+                    name=client.name,
+                    phone=client.phone,
+                    created_at=client.created_at,
                 )
-        except sqlite3.IntegrityError as exc:
+            )
+            session.flush()
+        except IntegrityError as exc:
             raise DuplicatePhoneError(client.phone) from exc
     return client
 
 
 def get_client_record(client_id: UUID) -> Optional[Client]:
-    with _db_lock:
-        row = _connection.execute(
-            "SELECT id, name, phone, created_at FROM clients WHERE id = ?",
-            (str(client_id),),
-        ).fetchone()
-    return _row_to_client(row) if row is not None else None
+    with db.session_scope() as session:
+        record = session.get(db.Client, client_id)
+        return client_to_schema(record) if record is not None else None
 
 
 def create_driver_record(payload: DriverCreate) -> Driver:
@@ -161,85 +153,64 @@ def create_driver_record(payload: DriverCreate) -> Driver:
         created_at=datetime.now(timezone.utc),
         **payload.model_dump(),
     )
-    with _db_lock:
+    with db.session_scope() as session:
         try:
-            with _connection:
-                _connection.execute(
-                    "INSERT INTO phone_registry (phone, owner_type, owner_id) "
-                    "VALUES (?, ?, ?)",
-                    (driver.phone, "driver", str(driver.id)),
+            session.add(
+                db.PhoneRegistry(
+                    phone=driver.phone,
+                    owner_type="driver",
+                    owner_id=str(driver.id),
                 )
-                _connection.execute(
-                    "INSERT INTO drivers "
-                    "(id, name, phone, car, status, created_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?)",
-                    (
-                        str(driver.id),
-                        driver.name,
-                        driver.phone,
-                        driver.car,
-                        driver.status.value,
-                        driver.created_at.isoformat(),
-                    ),
+            )
+            session.add(
+                db.Driver(
+                    id=driver.id,
+                    name=driver.name,
+                    phone=driver.phone,
+                    car=driver.car,
+                    status=driver.status.value,
+                    created_at=driver.created_at,
                 )
-        except sqlite3.IntegrityError as exc:
+            )
+            session.flush()
+        except IntegrityError as exc:
             raise DuplicatePhoneError(driver.phone) from exc
     return driver
 
 
 def get_driver_record(driver_id: UUID) -> Optional[Driver]:
-    with _db_lock:
-        row = _connection.execute(
-            "SELECT id, name, phone, car, status, created_at "
-            "FROM drivers WHERE id = ?",
-            (str(driver_id),),
-        ).fetchone()
-    return _row_to_driver(row) if row is not None else None
+    with db.session_scope() as session:
+        record = session.get(db.Driver, driver_id)
+        return driver_to_schema(record) if record is not None else None
 
 
 def list_driver_records(
     status: Optional[DriverStatus] = None,
 ) -> List[Driver]:
-    with _db_lock:
-        if status is None:
-            rows = _connection.execute(
-                "SELECT id, name, phone, car, status, created_at "
-                "FROM drivers ORDER BY rowid"
-            ).fetchall()
-        else:
-            rows = _connection.execute(
-                "SELECT id, name, phone, car, status, created_at "
-                "FROM drivers WHERE status = ? ORDER BY rowid",
-                (status.value,),
-            ).fetchall()
-    return [_row_to_driver(row) for row in rows]
+    statement = select(db.Driver).order_by(literal_column("rowid"))
+    if status is not None:
+        statement = statement.where(db.Driver.status == status.value)
+    with db.session_scope() as session:
+        records = session.scalars(statement).all()
+        return [driver_to_schema(record) for record in records]
 
 
 def update_driver_status_record(
     driver_id: UUID,
     status: DriverStatus,
 ) -> Optional[Driver]:
-    with _db_lock:
-        with _connection:
-            cursor = _connection.execute(
-                "UPDATE drivers SET status = ? WHERE id = ?",
-                (status.value, str(driver_id)),
-            )
-        if cursor.rowcount == 0:
+    with db.session_scope() as session:
+        record = session.get(db.Driver, driver_id)
+        if record is None:
             return None
-        row = _connection.execute(
-            "SELECT id, name, phone, car, status, created_at "
-            "FROM drivers WHERE id = ?",
-            (str(driver_id),),
-        ).fetchone()
-    return _row_to_driver(row) if row is not None else None
+        record.status = status.value
+        session.flush()
+        return driver_to_schema(record)
 
 
 def reset_records() -> None:
     """Clear all stored clients, drivers, and phone registrations."""
-    with _db_lock:
-        with _connection:
-            _connection.execute("DELETE FROM phone_registry")
-            _connection.execute("DELETE FROM clients")
-            _connection.execute("DELETE FROM drivers")
-
+    with db.session_scope() as session:
+        session.execute(delete(db.PhoneRegistry))
+        session.execute(delete(db.Client))
+        session.execute(delete(db.Driver))
