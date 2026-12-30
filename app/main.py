@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 
 from fastapi import FastAPI, HTTPException, Query, status as http_status
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 
 from app import db
@@ -39,10 +40,29 @@ from app.models import (
 from app.services.rides import (
     DriverHasActiveRideError,
     DriverNotFoundError,
+    RideForbiddenError,
     RideNotFoundError,
     RideNotPendingError,
+    RideStatusConflictError,
     accept_ride,
+    arrive_ride,
+    cancel_ride,
+    complete_ride,
+    start_ride,
 )
+
+
+class RideCancel(BaseModel):
+    client_id: Optional[str] = Field(default=None, min_length=1, max_length=64)
+    driver_id: Optional[UUID] = None
+
+    @model_validator(mode="after")
+    def _exactly_one_actor(self) -> "RideCancel":
+        if (self.client_id is None) == (self.driver_id is None):
+            raise ValueError(
+                "Exactly one of client_id or driver_id must be provided"
+            )
+        return self
 
 
 @asynccontextmanager
@@ -153,6 +173,110 @@ def accept_ride_endpoint(ride_id: UUID, payload: RideAccept) -> Ride:
         raise HTTPException(
             status_code=http_status.HTTP_409_CONFLICT,
             detail="Driver already has an active ride",
+        )
+
+
+@app.post(
+    "/api/v1/rides/{ride_id}/arrive",
+    response_model=Ride,
+    tags=["rides"],
+)
+def arrive_ride_endpoint(ride_id: UUID, payload: RideAccept) -> Ride:
+    try:
+        return arrive_ride(ride_id, payload.driver_id)
+    except RideNotFoundError:
+        raise HTTPException(
+            status_code=http_status.HTTP_404_NOT_FOUND,
+            detail="Ride not found",
+        )
+    except RideForbiddenError:
+        raise HTTPException(
+            status_code=http_status.HTTP_403_FORBIDDEN,
+            detail="Driver is not assigned to this ride",
+        )
+    except RideStatusConflictError:
+        raise HTTPException(
+            status_code=http_status.HTTP_409_CONFLICT,
+            detail="Ride must be accepted to arrive",
+        )
+
+
+@app.post(
+    "/api/v1/rides/{ride_id}/start",
+    response_model=Ride,
+    tags=["rides"],
+)
+def start_ride_endpoint(ride_id: UUID, payload: RideAccept) -> Ride:
+    try:
+        return start_ride(ride_id, payload.driver_id)
+    except RideNotFoundError:
+        raise HTTPException(
+            status_code=http_status.HTTP_404_NOT_FOUND,
+            detail="Ride not found",
+        )
+    except RideForbiddenError:
+        raise HTTPException(
+            status_code=http_status.HTTP_403_FORBIDDEN,
+            detail="Driver is not assigned to this ride",
+        )
+    except RideStatusConflictError:
+        raise HTTPException(
+            status_code=http_status.HTTP_409_CONFLICT,
+            detail="Ride must be arrived to start",
+        )
+
+
+@app.post(
+    "/api/v1/rides/{ride_id}/complete",
+    response_model=Ride,
+    tags=["rides"],
+)
+def complete_ride_endpoint(ride_id: UUID, payload: RideAccept) -> Ride:
+    try:
+        return complete_ride(ride_id, payload.driver_id)
+    except RideNotFoundError:
+        raise HTTPException(
+            status_code=http_status.HTTP_404_NOT_FOUND,
+            detail="Ride not found",
+        )
+    except RideForbiddenError:
+        raise HTTPException(
+            status_code=http_status.HTTP_403_FORBIDDEN,
+            detail="Driver is not assigned to this ride",
+        )
+    except RideStatusConflictError:
+        raise HTTPException(
+            status_code=http_status.HTTP_409_CONFLICT,
+            detail="Ride must be in progress to complete",
+        )
+
+
+@app.post(
+    "/api/v1/rides/{ride_id}/cancel",
+    response_model=Ride,
+    tags=["rides"],
+)
+def cancel_ride_endpoint(ride_id: UUID, payload: RideCancel) -> Ride:
+    try:
+        return cancel_ride(
+            ride_id,
+            client_id=payload.client_id,
+            driver_id=payload.driver_id,
+        )
+    except RideNotFoundError:
+        raise HTTPException(
+            status_code=http_status.HTTP_404_NOT_FOUND,
+            detail="Ride not found",
+        )
+    except RideForbiddenError as exc:
+        raise HTTPException(
+            status_code=http_status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        )
+    except RideStatusConflictError:
+        raise HTTPException(
+            status_code=http_status.HTTP_409_CONFLICT,
+            detail="Ride cannot be cancelled in its current status",
         )
 
 
