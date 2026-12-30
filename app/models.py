@@ -43,6 +43,10 @@ class Ride(RideCreate):
     created_at: datetime
 
 
+class RideAccept(BaseModel):
+    driver_id: UUID
+
+
 class DriverCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
     phone: str = Field(..., min_length=5, max_length=32)

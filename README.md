@@ -35,6 +35,7 @@ uvicorn app.main:app --reload
 | `POST` | `/api/v1/rides` | Создать заказ поездки |
 | `GET` | `/api/v1/rides` | Список заказов; query-параметры `status`, `limit` (1..100, по умолчанию 50) |
 | `GET` | `/api/v1/rides/{ride_id}` | Получить заказ по UUID |
+| `POST` | `/api/v1/rides/{ride_id}/accept` | Атомарно принять `pending`-заказ водителем (`{"driver_id": ...}`) |
 | `POST` | `/api/v1/drivers` | Зарегистрировать водителя |
 | `GET` | `/api/v1/drivers` | Список водителей; query-параметр `status` |
 | `GET` | `/api/v1/drivers/{driver_id}` | Получить водителя по UUID |

@@ -24,6 +24,7 @@ from app.models import (
     DriverStatusUpdate,
     DuplicatePhoneError,
     Ride,
+    RideAccept,
     RideCreate,
     RideStatus,
     create_client_record,
@@ -34,6 +35,13 @@ from app.models import (
     list_driver_records,
     ride_to_schema,
     update_driver_status_record,
+)
+from app.services.rides import (
+    DriverHasActiveRideError,
+    DriverNotFoundError,
+    RideNotFoundError,
+    RideNotPendingError,
+    accept_ride,
 )
 
 
@@ -116,6 +124,36 @@ def get_ride(ride_id: UUID) -> Ride:
                 detail="Ride not found",
             )
         return ride_to_schema(ride)
+
+
+@app.post(
+    "/api/v1/rides/{ride_id}/accept",
+    response_model=Ride,
+    tags=["rides"],
+)
+def accept_ride_endpoint(ride_id: UUID, payload: RideAccept) -> Ride:
+    try:
+        return accept_ride(ride_id, payload.driver_id)
+    except RideNotFoundError:
+        raise HTTPException(
+            status_code=http_status.HTTP_404_NOT_FOUND,
+            detail="Ride not found",
+        )
+    except DriverNotFoundError:
+        raise HTTPException(
+            status_code=http_status.HTTP_404_NOT_FOUND,
+            detail="Driver not found",
+        )
+    except RideNotPendingError:
+        raise HTTPException(
+            status_code=http_status.HTTP_409_CONFLICT,
+            detail="Ride is not pending",
+        )
+    except DriverHasActiveRideError:
+        raise HTTPException(
+            status_code=http_status.HTTP_409_CONFLICT,
+            detail="Driver already has an active ride",
+        )
 
 
 @app.post(
