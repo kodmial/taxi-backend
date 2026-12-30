@@ -63,7 +63,7 @@ def test_lifespan_creates_schema(
     with TestClient(app) as client:
         response = client.get("/health")
         assert response.status_code == 200
-        assert response.json() == {"status": "ok"}
+        assert response.json() == {"status": "ok", "database": "ok"}
 
     with sqlite3.connect(database_file) as connection:
         tables = {
@@ -100,4 +100,4 @@ def test_health_returns_503_when_database_unavailable(
             response = client.get("/health")
 
     assert response.status_code == 503
-    assert response.json() == {"status": "error"}
+    assert response.json() == {"status": "error", "database": "error"}

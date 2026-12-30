@@ -47,7 +47,7 @@ def create_driver(**overrides: Any) -> Dict[str, Any]:
 def test_health() -> None:
     response = client.get("/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
+    assert response.json() == {"status": "ok", "database": "ok"}
 
 
 def test_root_not_found() -> None:

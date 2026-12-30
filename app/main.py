@@ -90,9 +90,9 @@ def health() -> object:
     except Exception:
         return JSONResponse(
             status_code=http_status.HTTP_503_SERVICE_UNAVAILABLE,
-            content={"status": "error"},
+            content={"status": "error", "database": "error"},
         )
-    return {"status": "ok"}
+    return {"status": "ok", "database": "ok"}
 
 
 @app.post(
