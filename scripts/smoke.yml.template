@@ -1,0 +1,54 @@
+# Template for the optional manual smoke workflow (.github/workflows/smoke.yml).
+#
+# Why this is a template instead of an active workflow:
+#   The repository automation token (TAP_PAT) does not have the GitHub OAuth
+#   `workflow` scope. GitHub rejects pushes that create or update files under
+#   .github/workflows/ with:
+#     refusing to allow an OAuth App to create or update workflow
+#     .github/workflows/smoke.yml without `workflow` scope
+#
+# Fallback until a workflow-scoped token is available:
+#   Run the smoke check locally or in any CI job with:
+#     bash scripts/smoke_server.sh
+#   The script starts the server on port 8000, waits for GET /health = 200,
+#   runs the end-to-end ride lifecycle, enforces the coverage gate
+#   `pytest --cov=app --cov-fail-under=80`, and always stops the server and
+#   removes the temporary SQLite database.
+#
+# Enabling workflow_dispatch:
+#   1. Publish this file as .github/workflows/smoke.yml using a token or GitHub
+#      App installation with the `workflow` scope.
+#   2. Merge it into the default branch. GitHub only lists/exposes
+#      workflow_dispatch workflows whose file exists on the default branch, so
+#      the manual "Run workflow" action becomes available only after that
+#      merge.
+#
+# This workflow is intentionally separate from .github/workflows/ci.yml and
+# does not replace or duplicate the existing CI caller.
+
+name: Smoke server
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install development dependencies
+        run: python3 -m pip install -r requirements-dev.txt
+
+      - name: Run smoke server, e2e and coverage gate
+        run: bash scripts/smoke_server.sh
