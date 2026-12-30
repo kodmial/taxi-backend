@@ -8,7 +8,7 @@ from typing import List, Optional
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, select
+from sqlalchemy import delete, literal_column, select
 from sqlalchemy.exc import IntegrityError
 
 from app import db
@@ -187,7 +187,7 @@ def get_driver_record(driver_id: UUID) -> Optional[Driver]:
 def list_driver_records(
     status: Optional[DriverStatus] = None,
 ) -> List[Driver]:
-    statement = select(db.Driver).order_by(db.Driver.created_at.desc())
+    statement = select(db.Driver).order_by(literal_column("rowid"))
     if status is not None:
         statement = statement.where(db.Driver.status == status.value)
     with db.session_scope() as session:

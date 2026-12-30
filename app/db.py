@@ -10,7 +10,9 @@ from typing import Iterator, Optional
 from uuid import UUID
 
 from sqlalchemy import DateTime, Engine, String, Uuid, create_engine, event, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from app.config import get_database_url
 
@@ -87,6 +89,8 @@ def _create_engine(url: str) -> Engine:
     kwargs = {}
     if url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False}
+        if make_url(url).database in (None, ":memory:"):
+            kwargs["poolclass"] = StaticPool
     return create_engine(url, future=True, **kwargs)
 
 
@@ -96,7 +100,7 @@ SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False
 
 def _configure_engine(url: str) -> None:
     global engine, SessionLocal
-    if str(engine.url) != url:
+    if engine.url != make_url(url):
         engine.dispose()
         engine = _create_engine(url)
         SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
