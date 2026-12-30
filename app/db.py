@@ -30,7 +30,7 @@ class Ride(Base):
     destination_address: Mapped[str] = mapped_column(String(300), nullable=False)
     comment: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     status: Mapped[str] = mapped_column(
-        String(32), nullable=False, default="requested"
+        String(32), nullable=False, default="pending"
     )
     driver_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(

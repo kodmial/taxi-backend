@@ -77,7 +77,7 @@ def create_ride(payload: RideCreate) -> Ride:
     ride = db.Ride(
         id=uuid4(),
         created_at=datetime.now(timezone.utc),
-        status=RideStatus.requested.value,
+        status=RideStatus.pending.value,
         **payload.model_dump(),
     )
     with db.session_scope() as session:
@@ -88,10 +88,16 @@ def create_ride(payload: RideCreate) -> Ride:
 
 @app.get("/api/v1/rides", response_model=List[Ride], tags=["rides"])
 def list_rides(
+    client_id: Optional[str] = Query(default=None),
+    driver_id: Optional[str] = Query(default=None),
     status: Optional[RideStatus] = Query(default=None),
     limit: int = Query(default=50, ge=1, le=100),
 ) -> List[Ride]:
     statement = select(db.Ride)
+    if client_id is not None:
+        statement = statement.where(db.Ride.client_id == client_id)
+    if driver_id is not None:
+        statement = statement.where(db.Ride.driver_id == driver_id)
     if status is not None:
         statement = statement.where(db.Ride.status == status.value)
     statement = statement.order_by(db.Ride.created_at.desc()).limit(limit)
