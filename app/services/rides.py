@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Optional
 from uuid import UUID
 
 from sqlalchemy import exists, select, update
@@ -15,6 +16,11 @@ ACTIVE_RIDE_STATUSES = (
     RideStatus.accepted.value,
     RideStatus.arrived.value,
     RideStatus.in_progress.value,
+)
+
+CANCELLABLE_RIDE_STATUSES = (
+    RideStatus.pending.value,
+    *ACTIVE_RIDE_STATUSES,
 )
 
 
@@ -32,6 +38,14 @@ class RideNotPendingError(ValueError):
 
 class DriverHasActiveRideError(ValueError):
     """Raised when a driver already has an active ride."""
+
+
+class RideForbiddenError(PermissionError):
+    """Raised when the requester is not allowed to act on a ride."""
+
+
+class RideStatusConflictError(ValueError):
+    """Raised when a ride is not in the status required for a transition."""
 
 
 def _build_accept_statement(
@@ -118,3 +132,118 @@ def accept_ride(ride_id: UUID, driver_id: UUID) -> Ride:
         raise DriverHasActiveRideError(
             "Driver already has an active ride"
         ) from exc
+
+
+def _transition_by_assigned_driver(
+    ride_id: UUID,
+    driver_id: UUID,
+    expected_status: RideStatus,
+    target_status: RideStatus,
+) -> Ride:
+    """Atomically move a ride when the caller is its assigned driver."""
+    driver_key = str(driver_id)
+    with db.session_scope() as session:
+        result = session.execute(
+            update(db.Ride)
+            .where(
+                db.Ride.id == ride_id,
+                db.Ride.status == expected_status.value,
+                db.Ride.driver_id == driver_key,
+            )
+            .values(status=target_status.value)
+            .execution_options(synchronize_session=False)
+        )
+        if result.rowcount == 1:
+            record = session.get(db.Ride, ride_id)
+            if record is None:
+                raise RideNotFoundError("Ride not found")
+            return ride_to_schema(record)
+
+        ride = session.get(db.Ride, ride_id)
+        if ride is None:
+            raise RideNotFoundError("Ride not found")
+        if ride.driver_id != driver_key:
+            raise RideForbiddenError("Driver is not assigned to this ride")
+        raise RideStatusConflictError(
+            f"Ride must be {expected_status.value} to become "
+            f"{target_status.value}"
+        )
+
+
+def arrive_ride(ride_id: UUID, driver_id: UUID) -> Ride:
+    """Mark an accepted ride as arrived by its assigned driver."""
+    return _transition_by_assigned_driver(
+        ride_id,
+        driver_id,
+        RideStatus.accepted,
+        RideStatus.arrived,
+    )
+
+
+def start_ride(ride_id: UUID, driver_id: UUID) -> Ride:
+    """Mark an arrived ride as in progress by its assigned driver."""
+    return _transition_by_assigned_driver(
+        ride_id,
+        driver_id,
+        RideStatus.arrived,
+        RideStatus.in_progress,
+    )
+
+
+def complete_ride(ride_id: UUID, driver_id: UUID) -> Ride:
+    """Complete an in-progress ride by its assigned driver."""
+    return _transition_by_assigned_driver(
+        ride_id,
+        driver_id,
+        RideStatus.in_progress,
+        RideStatus.completed,
+    )
+
+
+def cancel_ride(
+    ride_id: UUID,
+    *,
+    client_id: Optional[str] = None,
+    driver_id: Optional[UUID] = None,
+) -> Ride:
+    """Cancel an active or pending ride owned by a client or assigned driver."""
+    if (client_id is None) == (driver_id is None):
+        raise ValueError(
+            "Exactly one of client_id or driver_id must be provided"
+        )
+
+    driver_key = str(driver_id) if driver_id is not None else None
+    with db.session_scope() as session:
+        owner_condition = (
+            db.Ride.client_id == client_id
+            if client_id is not None
+            else db.Ride.driver_id == driver_key
+        )
+        result = session.execute(
+            update(db.Ride)
+            .where(
+                db.Ride.id == ride_id,
+                owner_condition,
+                db.Ride.status.in_(CANCELLABLE_RIDE_STATUSES),
+            )
+            .values(status=RideStatus.cancelled.value)
+            .execution_options(synchronize_session=False)
+        )
+        if result.rowcount == 1:
+            record = session.get(db.Ride, ride_id)
+            if record is None:
+                raise RideNotFoundError("Ride not found")
+            return ride_to_schema(record)
+
+        ride = session.get(db.Ride, ride_id)
+        if ride is None:
+            raise RideNotFoundError("Ride not found")
+        if client_id is not None:
+            if ride.client_id != client_id:
+                raise RideForbiddenError("Client does not own this ride")
+        elif ride.driver_id != driver_key:
+            raise RideForbiddenError("Driver is not assigned to this ride")
+
+        raise RideStatusConflictError(
+            "Ride cannot be cancelled in its current status"
+        )
