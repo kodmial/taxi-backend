@@ -14,6 +14,8 @@ jobs:
     uses: kodmial/continuum/.github/workflows/continuum-validation.yml@main
     with:
       continuum_ref: main
+      # Tests import starlette.testclient (httpx), which lives in requirements-dev.txt.
+      prepare_command: 'python3 -m pip install -r requirements-dev.txt'
       # Keep the gate's result distinct from the CI caller's
       # continuum/validation context so the two cannot overwrite each other.
       status_context: continuum/contract-gate
